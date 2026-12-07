@@ -1,21 +1,26 @@
 # Keeps the Waitangi Wheel Supabase project awake.
 #
-# Supabase pauses Free-plan projects after ~7 days with no API activity, which
-# is exactly what happens between Week 1 / Week 5 / Week 10 check-ins. This
-# workflow pings the database every day so it never goes idle, and fails loudly
-# (GitHub emails the repo owner) if the database stops responding.
+# Supabase pauses Free-plan projects that show "insufficient user database
+# activity" over a 7-day window. Their guide says "a few user requests to the
+# database each day" is typically enough. One ping a day was NOT enough: the
+# project was auto-paused on 2026-12-05 despite daily pings. So this workflow
+# now runs three times a day and makes several real database queries each run.
+#
+# A paused project CANNOT be woken by pings. Its hostname stops resolving, so
+# the ping fails loudly (GitHub emails the repo owner) and the error message
+# says to restore it from the Supabase dashboard (90-day restore window).
 #
 # GitHub also switches off scheduled workflows in repos with no commits for 60
 # days, so once a month this workflow commits a timestamp to keep itself alive.
 #
-# The anon key below is the same public key that ships in config.js.
+# The anon key read from config.js is the same public key that ships to browsers.
 
 name: Keep Supabase awake
 
 on:
   schedule:
-    - cron: "17 2 * * *"      # every day at 02:17 UTC (‚âà 14:17 NZST)
-  workflow_dispatch:           # "Run workflow" button for manual checks
+    - cron: "17 2,10,18 * * *"   # 02:17, 10:17, 18:17 UTC every day
+  workflow_dispatch:              # "Run workflow" button for manual checks
 
 permissions:
   contents: write
@@ -31,31 +36,24 @@ jobs:
         run: |
           URL=$(grep -o 'https://[a-z0-9]*\.supabase\.co' config.js | head -1)
           KEY=$(grep -o '"eyJ[^"]*"' config.js | head -1 | tr -d '"')
+          REF=$(echo "$URL" | sed -E 's#https://([a-z0-9]+)\.supabase\.co#\1#')
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
 
-      - name: Ping the database (wheel_get RPC)
+      - name: Query the database several times (wheel_get RPC)
         env:
           URL: ${{ steps.cfg.outputs.url }}
           KEY: ${{ steps.cfg.outputs.key }}
-        run: |
-          code=$(curl -s -o /tmp/body -w '%{http_code}' --max-time 30 \
-            -X POST "$URL/rest/v1/rpc/wheel_get" \
-            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
-            -H "Content-Type: application/json" \
-            -d '{"p_token":"keepalive-ping"}')
-          echo "HTTP $code ‚Äî $(cat /tmp/body)"
-          if [ "$code" != "200" ]; then
-            echo "::error::Supabase did not answer normally (HTTP $code). The project may be paused ‚Äî check https://supabase.com/dashboard/project/zqhdulehkoxywtwselac"
-            exit 1
-          fi
+          REF: ${{ steps.cfg.outputs.ref }}
+        run: bash .github/keepalive-ping.sh
 
       - name: Ping auth as well
         env:
           URL: ${{ steps.cfg.outputs.url }}
           KEY: ${{ steps.cfg.outputs.key }}
         run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$URL/auth/v1/health" -H "apikey: $KEY")
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$URL/auth/v1/health" -H "apikey: $KEY" || echo "000")
           echo "auth HTTP $code"
           [ "$code" = "200" ] || { echo "::error::Auth service not healthy (HTTP $code)"; exit 1; }
 
@@ -65,7 +63,7 @@ jobs:
           last=$(cat "$f" 2>/dev/null || echo 0)
           now=$(date +%s)
           if [ $((now - last)) -lt $((28*24*3600)) ]; then
-            echo "Heartbeat is recent ‚Äî no commit needed."
+            echo "Heartbeat is recent - no commit needed."
             exit 0
           fi
           echo "$now" > "$f"

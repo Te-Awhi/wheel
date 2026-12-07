@@ -62,14 +62,14 @@ If the database already exists from an earlier version, run `migration.sql` once
 
 ## Keeping it awake (why it stopped in September 2026)
 
-The Te Awhi Supabase org is on the Free plan, which **pauses a project after 7 days without API traffic**. Because whānau check in at Week 1, 5 and 10 there are long quiet gaps, so the project was paused and both the client links and the admin page failed until it was restored.
+The Te Awhi Supabase org is on the Free plan, which **pauses a project that shows too little database activity over 7 days** (Supabase's guide says "a few user requests to the database each day" is normally enough; one ping a day was not, and the project was auto-paused on 2026-12-05 despite daily pings). Because whānau check in at Week 1, 5 and 10 there are long quiet gaps, so the project was paused and both the client links and the admin page failed until it was restored.
 
 Two layers now stop that:
 
-1. `.github/workflows/keepalive.yml` pings the database every day (and emails the repo owner if the ping fails). Once a month it commits a heartbeat so GitHub doesn't disable the schedule for inactivity. Check it under the repo's **Actions** tab.
+1. `.github/workflows/keepalive.yml` runs three times a day and makes six real database queries each run (`.github/keepalive-ping.sh`), and emails the repo owner if none get through. Once a month it commits a heartbeat so GitHub doesn't disable the schedule for inactivity. Check it under the repo's **Actions** tab. A failing run that says **PAUSED** means pings can no longer help: restore the project from the dashboard (see below) within 90 days of the pause.
 2. **Recommended:** upgrade the Te Awhi org to **Pro** (US$25/month). Pro projects are never auto-paused, get daily backups and 7-day point-in-time recovery, and the keep-alive becomes a monitor rather than a lifeline.
 
-If the app ever says the database isn't responding: Supabase dashboard → project → **Restore**; it takes a few minutes and no data is lost.
+If the app ever says the database isn't responding: Supabase dashboard → project → **Restore** (Supabase calls it "Resume project"); it takes a few minutes and no data is lost. Paused projects can only be restored for 90 days, after which Supabase keeps only a static backup.
 
 ## Day-to-day use
 
